@@ -39,9 +39,21 @@ header p{margin:6px 0 0;color:var(--muted);max-width:60ch}
 .modes button[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}
 .modes .stat{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted);font-size:.95rem}
 button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.card{background:var(--surface);border:2px solid var(--line);border-radius:10px;min-height:400px;display:grid;
-  grid-template-rows:auto 1fr auto;overflow:hidden;position:relative}
-.card .court{height:8px;background:linear-gradient(90deg,var(--court) 0 18%,transparent 18% 82%,var(--court) 82%)}
+.card{display:grid;gap:12px;position:relative}
+.panel,.side{background:var(--surface);border:2px solid var(--line);border-radius:10px;overflow:hidden}
+.court{height:8px;background:linear-gradient(90deg,var(--court) 0 18%,transparent 18% 82%,var(--court) 82%)}
+/* Omdraaikaart: voor- en achterkant liggen in dezelfde rastercel, dus de kaart is altijd zo hoog als de hoogste kant. */
+.scene{perspective:1400px}
+.flipper{display:grid;transform-style:preserve-3d;transition:transform .6s cubic-bezier(.3,.7,.2,1);min-height:460px}
+.flipper.is-flipped{transform:rotateY(180deg)}
+.side{grid-area:1/1;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:grid;grid-template-rows:auto 1fr auto}
+.side.back{transform:rotateY(180deg)}
+.side.front.tappable{cursor:pointer}
+.side .hint{padding:0 18px 14px;color:var(--muted);font-size:.9rem;text-align:center}
+.result{font:800 1.3rem var(--display);letter-spacing:.04em;text-transform:uppercase}
+.result.ok{color:var(--good)} .result.nok{color:var(--bad)}
+.actions{border:2px solid var(--line);border-radius:10px;background:var(--surface)}
+@media (prefers-reduced-motion:reduce){.flipper{transition:none}}
 .face{padding:18px;display:grid;gap:12px;align-content:start;min-width:0}
 .kicker{font:600 .9rem var(--display);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 .q{font-family:var(--display);font-weight:800;font-size:1.9rem;line-height:1.1;margin:0;text-wrap:balance}
@@ -78,7 +90,10 @@ footer a{color:var(--court)}
 .grid figcaption span,.grid .row span{color:var(--muted)}
 .grid .row{grid-column:1/-1;display:grid;gap:2px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .answer .num{display:inline-grid;place-items:center;min-width:1.6em;height:1.6em;border-radius:4px;background:var(--court);color:var(--surface);font-size:.8em;margin-right:4px;vertical-align:.1em}
-@media (prefers-reduced-motion:no-preference){.card{animation:in .25s ease-out}@keyframes in{from{transform:translateY(6px);opacity:.6}}}
+.side.back .answer{border-top:0;padding-top:0}
+.backhead{display:flex;gap:12px;align-items:center}
+.thumb{width:76px;height:76px;flex:none;border-radius:6px;border:2px solid var(--line);background:#fff}
+.side .sig img{width:min(100%,280px)}
 </style>
 </head>
 <body>
@@ -205,7 +220,7 @@ function front(c){
   return `<div class="kicker">${state.deck === "calls" ? "Situatie: welke call maak je?" : "Indoor-regel"}</div><p class="q">${c.q}</p>`;
 }
 function back(c){
-  if (c.img) return `<div class="answer"><div class="name"><span class="num">${c.img}</span> ${c.name}</div><p><b>Gebaar:</b> ${c.what}</p><p><b>Wanneer:</b> ${c.when}</p>${c.tip?`<p class="tip">${c.tip}</p>`:""}</div>`;
+  if (c.img) return `<div class="answer"><div class="backhead"><img class="thumb" src="${imgSrc(c.img)}" alt=""><div class="name"><span class="num">${c.img}</span> ${c.name}</div></div><p><b>Gebaar:</b> ${c.what}</p><p><b>Wanneer:</b> ${c.when}</p>${c.tip?`<p class="tip">${c.tip}</p>`:""}</div>`;
   return `<div class="answer"><div class="name">${c.name}</div><p>${c.why}</p><p class="tip">${c.tip}</p></div>`;
 }
 
@@ -222,33 +237,61 @@ function render(){
   if (state.mode === "all"){
     $("progress").innerHTML = "";
     $("stat").textContent = `${list.length} kaarten`;
-    $("card").innerHTML = `<div class="court"></div><div class="face"><div class="kicker">Alle kaarten</div><div class="grid">` +
+    $("card").innerHTML = `<div class="panel"><div class="court"></div><div class="face"><div class="kicker">Alle kaarten</div><div class="grid">` +
       list.map(x => x.img
         ? `<figure><img src="${imgSrc(x.img)}" alt=""><figcaption><b>${x.img}. ${x.name}</b><span>${x.when}</span></figcaption></figure>`
-        : `<div class="row"><b>${x.name}</b><span>${x.q}</span></div>`).join("") + `</div></div>`;
+        : `<div class="row"><b>${x.name}</b><span>${x.q}</span></div>`).join("") + `</div></div></div>`;
     return;
   }
-  let html = `<div class="court"></div><div class="face">${front(c)}`;
-  if (state.mode === "learn"){
-    html += state.revealed ? back(c) : "";
-    html += `</div><div class="actions">` + (state.revealed
-      ? `<button class="btn bad" id="no">Nog niet</button><button class="btn good" id="yes">Wist ik</button>`
-      : `<button class="btn primary" id="flip">Draai kaart om</button>`) + `</div>`;
-  } else {
+  /* Voorkant en achterkant worden allebei meteen opgebouwd; omdraaien wisselt alleen een class. */
+  let frontHtml = front(c), backHtml = back(c);
+  if (state.mode === "quiz"){
     if (!state.quiz){
       const others = shuffle(list.map((x,i)=>i).filter(i=>i!==state.idx)).slice(0,3);
       state.quiz = {opts: shuffle([state.idx, ...others]), picked: null};
     }
-    const q = state.quiz;
-    html += `<div class="choices">` + q.opts.map(i => {
-      let cls = "choice";
-      if (q.picked !== null){ if (i === state.idx) cls += " right"; else if (i === q.picked) cls += " wrong"; }
-      return `<button class="${cls}" data-opt="${i}" ${q.picked!==null?"disabled":""}>${list[i].name}</button>`;
-    }).join("") + `</div>`;
-    if (q.picked !== null) html += back(c);
-    html += `</div><div class="actions">` + (q.picked !== null ? `<button class="btn primary" id="next">Volgende kaart</button>` : `<span class="kicker" style="padding:12px 0">Kies het juiste antwoord</span>`) + `</div>`;
+    frontHtml += `<div class="choices">` + state.quiz.opts.map(i =>
+      `<button class="choice" data-opt="${i}">${list[i].name}</button>`).join("") + `</div>`;
+    backHtml = `<div class="result" id="result"></div>` + backHtml;
   }
-  $("card").innerHTML = html;
+  const tap = state.mode === "learn";
+  $("card").innerHTML =
+    `<div class="scene"><div class="flipper" id="flipper">
+      <section class="side front${tap ? " tappable" : ""}" ${tap ? `data-flip role="button" tabindex="0" aria-label="Draai kaart om"` : ""}>
+        <div class="court"></div><div class="face">${frontHtml}</div>
+        ${tap ? `<div class="hint">Tik op de kaart om hem om te draaien</div>` : ""}
+      </section>
+      <section class="side back" aria-hidden="true">
+        <div class="court"></div><div class="face">${backHtml}</div>
+      </section>
+    </div></div>
+    <div class="actions" id="actions"></div>`;
+  setActions();
+}
+
+/* De knoppen onder de kaart: altijd even hoog, zodat er niets verspringt. */
+function setActions(){
+  const a = $("actions"); if (!a) return;
+  if (state.mode === "learn"){
+    a.innerHTML = state.revealed
+      ? `<button class="btn bad" id="no">Nog niet</button><button class="btn good" id="yes">Wist ik</button>`
+      : `<button class="btn primary" id="flip">Draai kaart om</button>`;
+  } else {
+    a.innerHTML = state.quiz && state.quiz.picked !== null
+      ? `<button class="btn primary" id="next">Volgende kaart</button>`
+      : `<button class="btn" disabled>Kies het juiste antwoord</button>`;
+  }
+}
+
+/* Draai de kaart om met een animatie, zonder de kaart opnieuw op te bouwen. */
+function flipCard(){
+  const f = $("flipper"); if (!f) return;
+  state.revealed = true;
+  f.classList.add("is-flipped");
+  f.querySelector(".side.front").setAttribute("aria-hidden","true");
+  f.querySelector(".side.front").removeAttribute("tabindex");
+  f.querySelector(".side.back").removeAttribute("aria-hidden");
+  setActions();
 }
 
 function next(){ state.idx = pickNext(); state.revealed = false; state.quiz = null; render(); }
@@ -259,22 +302,35 @@ function grade(ok){
 }
 
 document.addEventListener("click", e => {
+  if (!e.target.closest("button") && e.target.closest("[data-flip]") && !state.revealed){ flipCard(); return; }
   const t = e.target.closest("button"); if (!t) return;
   if (t.dataset.deck){ state.deck = t.dataset.deck; state.idx = 0; state.score = {right:0,total:0}; save(); next(); return; }
   if (t.dataset.mode){ state.mode = t.dataset.mode; save(); next(); return; }
-  if (t.id === "flip"){ state.revealed = true; render(); }
+  if (t.id === "flip" && !state.revealed) flipCard();
   if (t.id === "yes"){ grade(true); next(); }
   if (t.id === "no"){ grade(false); next(); }
   if (t.id === "next") next();
   if (t.dataset.opt !== undefined && state.quiz && state.quiz.picked === null){
     const pick = +t.dataset.opt, ok = pick === state.idx;
     state.quiz.picked = pick; state.score.total++; if (ok) state.score.right++;
-    grade(ok); render();
+    grade(ok);
+    /* Eerst kort groen/rood laten zien, dan de kaart omdraaien naar het antwoord. */
+    document.querySelectorAll(".choice").forEach(b => {
+      b.disabled = true;
+      if (+b.dataset.opt === state.idx) b.classList.add("right"); else if (+b.dataset.opt === pick) b.classList.add("wrong");
+    });
+    const r = $("result");
+    r.className = "result " + (ok ? "ok" : "nok");
+    r.textContent = ok ? "Goed!" : `Helaas, jij koos: ${cards()[pick].name}`;
+    $("stat").textContent = `Score ${state.score.right}/${state.score.total}`;
+    setTimeout(flipCard, 450);
   }
 });
 document.addEventListener("keydown", e => {
   if (state.mode !== "learn") return;
-  if (e.key === " " && !state.revealed){ e.preventDefault(); state.revealed = true; render(); }
+  if (e.key === " " || e.key === "Enter"){
+    if (!state.revealed && (e.target === document.body || e.target.closest("[data-flip]"))){ e.preventDefault(); flipCard(); }
+  }
   else if (state.revealed && (e.key === "ArrowRight" || e.key === "ArrowLeft")){ grade(e.key === "ArrowRight"); next(); }
 });
 
